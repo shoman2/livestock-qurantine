@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin — 데이터 수집 현황 모니터링</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="layout">
+    <header class="header">
+      <div>
+        <span class="eyebrow">AEGISFARM COMMAND CENTER · CLOUDFLARE D1</span>
+        <h1>데이터가 모이는 곳. <span class="hero-gradient-text">방역 인텔리전스.</span></h1>
+      </div>
+      <div class="header-actions">
+        <a href="/" class="btn btn-outline">← 방역 계산기</a>
+        <button id="admin-collect-weather-btn" type="button" class="btn btn-primary hidden">🌤️ 주요 거점 기상 수집</button>
+        <button id="admin-refresh-btn" type="button" class="btn btn-outline hidden">↻ 새로고침</button>
+        <button id="admin-reseed-btn" type="button" class="btn btn-ghost hidden">초기 데이터 재적재</button>
+        <button id="admin-logout-btn" type="button" class="btn btn-ghost hidden">잠금 (로그아웃)</button>
+      </div>
+    </header>
+
+    <!-- Alert -->
+    <div id="admin-alert" class="alert hidden" role="status">
+      <span id="admin-alert-text"></span>
+      <button id="admin-alert-close" type="button" class="alert-close">✕</button>
+    </div>
+
+    <!-- Lock Screen -->
+    <section id="auth-gate" class="card auth-gate">
+      <div class="auth-icon" aria-hidden="true">🔒</div>
+      <h2>관리자 인증</h2>
+      <p class="help-text">데이터 수집 현황 및 D1 적재 테이블을 조회하려면 관리자 비밀번호를 입력하세요.</p>
+      <form id="login-form" class="auth-form">
+        <input
+          id="admin-password"
+          type="password"
+          placeholder="비밀번호 입력"
+          autocomplete="current-password"
+          required
+        />
+        <button type="submit" class="btn btn-primary btn-lg">잠금 해제</button>
+      </form>
+      <p id="auth-error" class="auth-error hidden"></p>
+    </section>
+
+    <!-- Admin Dashboard -->
+    <main id="admin-dashboard" class="admin-dashboard hidden">
+      <!-- KPIs -->
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <span class="kpi-label">D1 적재 시군 수</span>
+          <strong id="adm-regions" class="kpi-value">--개</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">총 사육 두수</span>
+          <strong id="adm-heads" class="kpi-value">--두</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">수집 이력 (ingestion_logs)</span>
+          <strong id="adm-ingestions" class="kpi-value">--건</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">방역 시뮬레이션 누적</span>
+          <strong id="adm-simulations" class="kpi-value">--건</strong>
+        </article>
+      </section>
+
+      <!-- Admin BI Visualization Grid -->
+      <section class="bi-grid">
+        <article class="card">
+          <div class="panel-header">
+            <h2>시도별 적재 데이터 분포 (한우 · 육우)</h2>
+            <div class="map-legend">
+              <span class="legend-item"><i class="dot dot-normal"></i>한우</span>
+              <span class="legend-item"><i class="dot dot-zone10"></i>육우</span>
+            </div>
+          </div>
+          <div id="adm-sido-chart" class="sido-bi-chart"></div>
+        </article>
+
+        <article class="card bi-donut-card">
+          <div class="panel-header">
+            <h2>D1 적재 비중 · 수집 상태</h2>
+            <span id="adm-success-pill" class="pill">성공률 --%</span>
+          </div>
+          <div class="donut-wrap">
+            <div id="adm-donut" class="species-donut">
+              <div class="donut-hole">
+                <span class="donut-sub">적재 두수</span>
+                <strong id="adm-donut-total" class="donut-val">--</strong>
+              </div>
+            </div>
+            <div id="adm-donut-legend" class="donut-legend"></div>
+          </div>
+          <div id="source-grid" class="source-grid"></div>
+        </article>
+      </section>
+
+      <!-- Source Breakdown -->
+      <section class="card">
+        <div class="panel-header">
+          <h2>데이터 출처(Source)별 상세</h2>
+          <span id="adm-last-updated" class="pill">최종 갱신: --</span>
+        </div>
+      </section>
+
+      <!-- Live Weather Risk Snapshot (when collected) -->
+      <section id="adm-weather-card" class="card hidden">
+        <div class="panel-header">
+          <h2>주요 밀집 거점 실시간 기상 · 전파 위험도 수집 결과</h2>
+          <span class="pill">Open-Meteo 실시간</span>
+        </div>
+        <div id="adm-weather-grid" class="source-grid"></div>
+      </section>
+
+      <!-- Ingestion Logs -->
+      <section class="card">
+        <div class="panel-header">
+          <h2>최근 데이터 수집·적재 로그</h2>
+        </div>
+        <div class="table-wrap table-wrap-sm">
+          <table class="region-table">
+            <thead>
+              <tr>
+                <th>일시</th>
+                <th>유형</th>
+                <th>출처 / Grid ID</th>
+                <th class="num">원본 행</th>
+                <th class="num">반영 시군</th>
+                <th>상태</th>
+                <th>메시지</th>
+              </tr>
+            </thead>
+            <tbody id="logs-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Simulation Logs Table -->
+      <section class="card">
+        <div class="panel-header">
+          <h2>방역 시뮬레이션 누적 이력 (simulation_logs)</h2>
+        </div>
+        <div class="table-wrap table-wrap-sm">
+          <table class="region-table">
+            <thead>
+              <tr>
+                <th>일시</th>
+                <th>질병</th>
+                <th>대상 시군</th>
+                <th class="num">살처분(두)</th>
+                <th class="num">백신(도즈)</th>
+                <th class="num">바이알(병)</th>
+              </tr>
+            </thead>
+            <tbody id="sims-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Full D1 Cattle Stats Viewer -->
+      <section class="card">
+        <div class="panel-header">
+          <h2>D1 적재 데이터 전체 뷰어 (cattle_stats)</h2>
+          <div class="filter-row filter-row-inline">
+            <select id="adm-source-filter" aria-label="출처 필터">
+              <option value="">전체 출처</option>
+            </select>
+            <input id="adm-search" type="text" placeholder="시도/시군 검색..." />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="region-table">
+            <thead>
+              <tr>
+                <th>시도</th>
+                <th>시군</th>
+                <th class="num">총 농가(호)</th>
+                <th class="num">한우(두)</th>
+                <th class="num">육우(두)</th>
+                <th class="num">합계(두)</th>
+                <th>기준년월</th>
+                <th>출처</th>
+                <th>갱신 시각</th>
+              </tr>
+            </thead>
+            <tbody id="db-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <div class="footer-org">
+        <span class="org-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="10.5" stroke="#1d1d1f" stroke-width="1.5"/>
+            <path d="M7.5 10.5C7.5 8.5 9.2 7 12 7C14.8 7 16.5 8.5 16.5 10.5" stroke="#0071e3" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M12 10V17M8.5 13.5H15.5" stroke="#1d1d1f" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <div>
+          <strong>가축위생방역지원본부</strong>
+          <span>AegisFarm KR Command Center · Cloudflare Workers &amp; D1</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="admin.js"></script>
+</body>
+</html>
