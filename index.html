@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>가축방역 살처분·백신 소요량 자동 계산기</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="layout">
+    <header class="header">
+      <div>
+        <span class="eyebrow">가축위생방역지원본부 · 전국 시군별 한우·육우 사육규모 현황</span>
+        <h1>구제역·럼피스킨병 살처분·백신 소요량 자동 계산기</h1>
+      </div>
+      <div class="header-actions">
+        <button id="toggle-ingest-btn" type="button" class="btn btn-outline">📥 데이터 수집/업로드</button>
+        <button id="reseed-btn" type="button" class="btn btn-ghost">초기 데이터 복원</button>
+      </div>
+    </header>
+
+    <!-- Status Alert -->
+    <div id="alert-box" class="alert hidden" role="status">
+      <span id="alert-text"></span>
+      <button id="alert-close" type="button" class="alert-close">✕</button>
+    </div>
+
+    <!-- Summary KPIs -->
+    <section class="kpi-grid" aria-label="DB 적재 현황 요약">
+      <article class="kpi-card">
+        <span class="kpi-label">DB 적재 시군구</span>
+        <strong id="kpi-regions" class="kpi-value">--개</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">총 사육 농가 (호수)</span>
+        <strong id="kpi-farms" class="kpi-value">--호</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">한우 사육 두수</span>
+        <strong id="kpi-hanwoo" class="kpi-value">--두</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">육우 사육 두수</span>
+        <strong id="kpi-beef" class="kpi-value">--두</strong>
+      </article>
+    </section>
+
+    <!-- Data Ingestion Panel (Collapsible) -->
+    <section id="ingest-panel" class="card ingest-panel hidden">
+      <div class="panel-header">
+        <h2>데이터 수집 및 DB 적재 (SQLite)</h2>
+        <span class="pill">CSV 자동인코딩 변환 · OpenAPI JSON/XML 지원</span>
+      </div>
+
+      <div class="ingest-grid">
+        <div class="ingest-box">
+          <h3>1. 공공데이터포털 파일데이터(CSV) 업로드</h3>
+          <p class="help-text">API 키 없이 data.go.kr에서 내려받은 CSV 파일(EUC-KR/UTF-8 자동 변환)을 바로 DB에 적재합니다.</p>
+          <div class="file-row">
+            <input id="csv-file-input" type="file" accept=".csv,text/csv" />
+            <button id="csv-upload-btn" type="button" class="btn btn-primary">CSV 적재</button>
+            <button id="sample-csv-btn" type="button" class="btn btn-ghost">양식 CSV 받기</button>
+          </div>
+        </div>
+
+        <div class="ingest-box">
+          <h3>2. 농림축산식품부(data.mafra.go.kr) OpenAPI 실시간 수집</h3>
+          <p class="help-text">발급받은 인증키(API Key)와 Grid 서비스 ID(또는 전체 URL)를 입력하면 자동 페이징·시군 집계 후 SQLite에 적재합니다.</p>
+          <div class="openapi-fields">
+            <input id="mafra-key" type="password" placeholder="MAFRA API Key (예: 64자리 인증키)" autocomplete="off" />
+            <input id="mafra-grid" type="text" placeholder="Grid ID 또는 전체 URL (예: Grid_20240626000000000668_1)" />
+            <select id="mafra-species" aria-label="축종 구분">
+              <option value="auto">축종 자동 감지</option>
+              <option value="hanwoo_only">한우 데이터 (한우만 갱신)</option>
+              <option value="beef_only">육우 데이터 (육우만 갱신)</option>
+            </select>
+            <button id="mafra-fetch-btn" type="button" class="btn btn-primary">MAFRA API 수집 및 적재</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Workspace: Left Region Selector + Right Calculator -->
+    <div class="workspace">
+      <!-- Left: Region Selection -->
+      <section class="card region-panel">
+        <div class="panel-header">
+          <h2>1. 발생 시군 선택 <span id="selected-count" class="count-badge">0개 선택</span></h2>
+          <button id="clear-select-btn" type="button" class="btn-text">선택 해제</button>
+        </div>
+
+        <div class="filter-row">
+          <select id="sido-filter" aria-label="시도 필터">
+            <option value="">전체 시도</option>
+          </select>
+          <input id="region-search" type="text" placeholder="시군명 검색 (예: 안동, 홍성, 안성)" />
+        </div>
+
+        <div class="table-wrap">
+          <table class="region-table">
+            <thead>
+              <tr>
+                <th><input id="select-all-chk" type="checkbox" aria-label="현재 목록 전체 선택" /></th>
+                <th>시도 / 시군</th>
+                <th class="num">농가(호)</th>
+                <th class="num">한우(두)</th>
+                <th class="num">육우(두)</th>
+                <th class="num">합계(두)</th>
+              </tr>
+            </thead>
+            <tbody id="region-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Right: Quarantine Calculator -->
+      <section class="right-col">
+        <article class="card calc-panel">
+          <div class="panel-header">
+            <h2>2. 방역 시나리오 설정</h2>
+          </div>
+
+          <form id="calc-form" class="calc-form">
+            <div class="field">
+              <label>가축전염병 종류</label>
+              <div class="segmented">
+                <label class="seg-item">
+                  <input type="radio" name="disease" value="FMD" checked />
+                  <span>구제역 (FMD)</span>
+                </label>
+                <label class="seg-item">
+                  <input type="radio" name="disease" value="LSD" />
+                  <span>럼피스킨병 (LSD)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="outbreak-farms">발생 농가 수 (호)</label>
+                <input id="outbreak-farms" type="number" min="1" value="2" required />
+              </div>
+              <div class="field">
+                <label for="custom-culling">살처분 두수 직접 입력 (선택)</label>
+                <input id="custom-culling" type="number" min="0" placeholder="미입력 시 자동 추정" />
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="vaccine-coverage">백신 접종 범위 (%)</label>
+                <input id="vaccine-coverage" type="number" min="0" max="100" value="100" required />
+              </div>
+              <div class="field">
+                <label for="reserve-rate">백신 여유율 (%)</label>
+                <input id="reserve-rate" type="number" min="0" max="50" value="10" required />
+              </div>
+              <div class="field">
+                <label for="vial-size">바이알 단위 (두분/병)</label>
+                <select id="vial-size">
+                  <option value="50">50두분 (구제역 표준)</option>
+                  <option value="25">25두분 (럼피스킨 표준)</option>
+                  <option value="20">20두분</option>
+                </select>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-lg">살처분·백신 소요량 자동 계산</button>
+          </form>
+        </article>
+
+        <!-- Result Card -->
+        <article id="result-card" class="card result-panel hidden">
+          <div class="panel-header">
+            <h2 id="result-title">계산 결과</h2>
+            <span id="result-sim-id" class="pill">시뮬레이션 #--</span>
+          </div>
+
+          <p id="result-regions" class="result-regions"></p>
+
+          <div class="result-grid">
+            <div class="res-box res-danger">
+              <span class="res-label">예상 살처분 규모</span>
+              <strong id="res-culling" class="res-value">--두</strong>
+              <span id="res-culling-sub" class="res-sub">--</span>
+            </div>
+            <div class="res-box res-info">
+              <span class="res-label">백신 접종 대상</span>
+              <strong id="res-target" class="res-value">--두</strong>
+              <span id="res-target-sub" class="res-sub">--</span>
+            </div>
+            <div class="res-box res-primary">
+              <span class="res-label">필요 백신 총량 (예비분 포함)</span>
+              <strong id="res-doses" class="res-value">-- 도즈</strong>
+              <span id="res-vials" class="res-sub">필요 바이알: --병</span>
+            </div>
+          </div>
+
+          <div class="basis-box">
+            <strong>산출 근거:</strong>
+            <span id="res-basis">--</span>
+          </div>
+        </article>
+
+        <!-- Simulation Logs -->
+        <article class="card logs-panel">
+          <div class="panel-header">
+            <h2>최근 방역 시뮬레이션 기록 (SQLite)</h2>
+          </div>
+          <div id="sim-logs" class="sim-logs"></div>
+        </article>
+      </section>
+    </div>
+
+    <!-- Interactive Quarantine Map -->
+    <section class="card map-panel">
+      <div class="panel-header">
+        <h2>3. 전국 시군별 사육규모 · 방역대 지도</h2>
+        <div class="map-legend">
+          <span class="legend-item"><i class="dot dot-normal"></i>일반 시군</span>
+          <span class="legend-item"><i class="dot dot-selected"></i>발생 선택 시군</span>
+          <span class="legend-item"><i class="dot dot-zone3"></i>관리지역(3km)</span>
+          <span class="legend-item"><i class="dot dot-zone10"></i>보호지역(10km)</span>
+        </div>
+      </div>
+      <div id="quarantine-map" class="quarantine-map" aria-label="전국 시군별 한우·육우 방역 지도"></div>
+    </section>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
